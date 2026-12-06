@@ -3,6 +3,7 @@ name = "tutor-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Offline Socratic tutor engine: hardware tiers, grade bands, dialogue policy, safety and local model client"
 
 [dependencies]

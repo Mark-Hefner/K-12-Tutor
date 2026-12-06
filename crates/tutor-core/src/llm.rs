@@ -16,6 +16,8 @@ pub enum LlmError {
     Http(#[from] reqwest::Error),
     #[error("the local model returned no reply")]
     Empty,
+    #[error("the local model answered with HTTP status {0}")]
+    Status(u16),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -70,6 +72,9 @@ impl LlamaServer {
         ensure_local(&base)?;
         let http = reqwest::Client::builder()
             .no_proxy() // never route local traffic through a system proxy
+            // A redirect could point anywhere; never follow one, so student
+            // text cannot leave this computer.
+            .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self { base, http })
     }
@@ -88,6 +93,14 @@ struct ChatRequest<'a> {
     max_tokens: u32,
     temperature: f32,
     stream: bool,
+    /// Asks llama.cpp to render the chat template with thinking turned off
+    /// (Qwen3.5); templates that do not use the flag ignore it.
+    chat_template_kwargs: TemplateKwargs,
+}
+
+#[derive(Serialize)]
+struct TemplateKwargs {
+    enable_thinking: bool,
 }
 
 #[derive(Deserialize)]
@@ -103,15 +116,22 @@ struct Choice {
 impl ChatModel for LlamaServer {
     async fn chat(&self, messages: &[ChatMessage], max_tokens: u32, temperature: f32) -> Result<String, LlmError> {
         let url = self.base.join("v1/chat/completions")?;
-        let resp: ChatResponse = self
+        let resp = self
             .http
             .post(url)
-            .json(&ChatRequest { messages, max_tokens, temperature, stream: false })
+            .json(&ChatRequest {
+                messages,
+                max_tokens,
+                temperature,
+                stream: false,
+                chat_template_kwargs: TemplateKwargs { enable_thinking: false },
+            })
             .send()
-            .await?
-            .error_for_status()?
-            .json()
             .await?;
+        if !resp.status().is_success() {
+            return Err(LlmError::Status(resp.status().as_u16()));
+        }
+        let resp: ChatResponse = resp.json().await?;
         let text = resp.choices.into_iter().next().map(|c| c.message.content).unwrap_or_default();
         let text = strip_thinking(&text);
         if text.is_empty() {
@@ -122,14 +142,21 @@ impl ChatModel for LlamaServer {
     }
 }
 
-/// Qwen-style models may emit a `<think>...</think>` block; students never see it.
+/// Qwen-style models may emit a `<think>...</think>` block; students never see
+/// it. A block left open (the reply hit its length limit mid-thought) hides
+/// everything after it, which can leave an empty reply; the caller treats
+/// that as an error rather than showing raw reasoning.
 pub fn strip_thinking(s: &str) -> String {
     let mut out = s.to_string();
-    while let (Some(a), Some(b)) = (out.find("<think>"), out.find("</think>")) {
-        if b < a {
-            break;
+    while let Some(a) = out.find("<think>") {
+        match out[a..].find("</think>") {
+            Some(rel) => out.replace_range(a..a + rel + "</think>".len(), ""),
+            None => out.truncate(a),
         }
-        out.replace_range(a..b + "</think>".len(), "");
+    }
+    // A stray closing tag (template already opened the block): keep what follows.
+    if let Some(b) = out.rfind("</think>") {
+        out = out[b + "</think>".len()..].to_string();
     }
     out.trim().to_string()
 }
@@ -149,6 +176,16 @@ mod tests {
 
     /// A one-shot fake of llama-server's OpenAI-compatible endpoint.
     async fn fake_server(body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        fake_server_raw(Box::leak(resp.into_boxed_str())).await
+    }
+
+    /// A one-shot server that sends `raw` as the whole HTTP response.
+    async fn fake_server_raw(raw: &'static str) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -169,15 +206,21 @@ mod tests {
                     }
                 }
             }
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
+            sock.write_all(raw.as_bytes()).await.unwrap();
             req
         });
         (format!("http://127.0.0.1:{}/", addr.port()), handle)
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed() {
+        let (url, _h) = fake_server_raw(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: https://example.com/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let server = LlamaServer::new(&url).unwrap();
+        let err = server.chat(&[ChatMessage::user("secret")], 10, 0.0).await.unwrap_err();
+        assert!(matches!(err, LlmError::Status(307)), "got {err:?}");
     }
 
     #[tokio::test]
@@ -192,11 +235,15 @@ mod tests {
         let req = handle.await.unwrap();
         assert!(req.starts_with("POST /v1/chat/completions"));
         assert!(req.contains(r#""stream":false"#));
+        assert!(req.contains(r#""enable_thinking":false"#));
     }
 
     #[test]
     fn thinking_blocks_are_removed() {
         assert_eq!(strip_thinking("<think>plan</think>\nWhat do you notice?"), "What do you notice?");
         assert_eq!(strip_thinking("Hello"), "Hello");
+        assert_eq!(strip_thinking("<think>the answer is 6 so"), "");
+        assert_eq!(strip_thinking("Hi <think>unfinished"), "Hi");
+        assert_eq!(strip_thinking("reasoning</think>What do you notice?"), "What do you notice?");
     }
 }

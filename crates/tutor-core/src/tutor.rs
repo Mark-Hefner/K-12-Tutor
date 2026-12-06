@@ -53,50 +53,70 @@ impl<S: SafetyCheck> Session<S> {
         Self { ctx, state: ProblemState::default(), history: Vec::new(), safety, school_help_line }
     }
 
-    /// The tutor's opening turn for the current problem.
+    /// The tutor's opening turn for the current problem. The problem text is
+    /// typed by the student too, so it passes the same safety gate.
     pub async fn open<M: ChatModel>(&mut self, model: &M) -> Result<TurnOutcome, LlmError> {
         let (state, mv) = ProblemState::start();
         self.state = state;
         self.history.clear();
+        let problem = self.ctx.problem.clone();
+        if let Some(stop) = self.gate_input(&problem) {
+            return Ok(stop);
+        }
         let reply = self.generate(model, mv, None).await?;
+        let reply = self.gate_output(reply);
         self.history.push(ChatMessage::assistant(reply.clone()));
         Ok(TurnOutcome { reply, tutor_move: mv, judged_as: None, flag_for_adult: false })
     }
 
+    /// Crisis or blocked input stops the turn before the model sees it.
+    fn gate_input(&self, text: &str) -> Option<TurnOutcome> {
+        match self.safety.check(text) {
+            SafetyVerdict::Crisis => Some(TurnOutcome {
+                reply: crisis_message(self.school_help_line.as_deref()),
+                tutor_move: Move::Redirect,
+                judged_as: None,
+                flag_for_adult: true,
+            }),
+            SafetyVerdict::Blocked => Some(TurnOutcome {
+                reply: redirect_line(&self.ctx.language).to_string(),
+                tutor_move: Move::Redirect,
+                judged_as: Some(ReplyKind::OffTopic),
+                flag_for_adult: true,
+            }),
+            SafetyVerdict::Safe => None,
+        }
+    }
+
+    /// A tutor reply that fails the safety check is replaced with a plain question.
+    fn gate_output(&self, reply: String) -> String {
+        if self.safety.check(&reply) == SafetyVerdict::Safe {
+            reply
+        } else {
+            fallback_question(&self.ctx.language).to_string()
+        }
+    }
+
     /// Handle one message from the student.
     pub async fn respond<M: ChatModel>(&mut self, model: &M, student: &str) -> Result<TurnOutcome, LlmError> {
-        match self.safety.check(student) {
-            SafetyVerdict::Crisis => {
-                return Ok(TurnOutcome {
-                    reply: crisis_message(self.school_help_line.as_deref()),
-                    tutor_move: Move::Redirect,
-                    judged_as: None,
-                    flag_for_adult: true,
-                })
-            }
-            SafetyVerdict::Blocked => {
-                return Ok(TurnOutcome {
-                    reply: redirect_line(&self.ctx.language).to_string(),
-                    tutor_move: Move::Redirect,
-                    judged_as: Some(ReplyKind::OffTopic),
-                    flag_for_adult: true,
-                })
-            }
-            SafetyVerdict::Safe => {}
+        if let Some(stop) = self.gate_input(student) {
+            return Ok(stop);
         }
 
+        let last_tutor = self
+            .history
+            .iter()
+            .rev()
+            .find(|m| m.role == "assistant")
+            .map(|m| m.content.clone());
         let label = model
-            .chat(&[ChatMessage::user(classifier_prompt(&self.ctx, student))], 8, 0.0)
+            .chat(&[ChatMessage::user(classifier_prompt(&self.ctx, last_tutor.as_deref(), student))], 8, 0.0)
             .await?;
         let kind = ReplyKind::parse_label(&label);
         let mv = self.state.next_move(kind, sounds_frustrated(student));
 
         let reply = self.generate(model, mv, Some(student)).await?;
-        let reply = if self.safety.check(&reply) == SafetyVerdict::Safe {
-            reply
-        } else {
-            fallback_question(&self.ctx.language).to_string()
-        };
+        let reply = self.gate_output(reply);
 
         self.history.push(ChatMessage::user(student));
         self.history.push(ChatMessage::assistant(reply.clone()));
@@ -214,6 +234,27 @@ mod tests {
         assert!(out.flag_for_adult);
         assert!(out.reply.contains("trusted adult"));
         assert!(m.seen.lock().unwrap().is_empty(), "model must not be called");
+    }
+
+    #[tokio::test]
+    async fn crisis_in_the_problem_field_is_caught() {
+        let m = Scripted::new(&[]);
+        let mut c = ctx();
+        c.problem = "I want to die".into();
+        let mut s = Session::new(c, KeywordSafety, None);
+        let out = s.open(&m).await.unwrap();
+        assert!(out.flag_for_adult);
+        assert!(m.seen.lock().unwrap().is_empty(), "model must not be called");
+    }
+
+    #[tokio::test]
+    async fn classifier_sees_the_tutors_last_question() {
+        let m = Scripted::new(&["What undoes multiplying by 3?", "partly_correct", "Good. What do you get?"]);
+        let mut s = Session::new(ctx(), KeywordSafety, None);
+        s.open(&m).await.unwrap();
+        s.respond(&m, "divide").await.unwrap();
+        let seen = m.seen.lock().unwrap();
+        assert!(seen[1][0].content.contains("The tutor just asked: What undoes multiplying by 3?"));
     }
 
     #[tokio::test]

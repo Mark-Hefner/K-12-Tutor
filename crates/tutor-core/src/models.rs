@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn bundled_manifest_covers_every_tier() {
         let m = Manifest::default_manifest();
-        for t in [Tier::Basic, Tier::Standard, Tier::Full] {
+        for t in [Tier::Standard, Tier::Full] {
             let c = m.for_tier(t).expect("tier present");
             assert!(c.file.ends_with(".gguf"));
         }

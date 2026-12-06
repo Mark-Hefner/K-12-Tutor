@@ -3,6 +3,7 @@ name = "k12-tutor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Offline K-12 Socratic tutor desktop app"
 
 [lib]

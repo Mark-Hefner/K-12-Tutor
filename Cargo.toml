@@ -6,6 +6,8 @@ members = ["crates/tutor-core", "src-tauri"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.77"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/Mark-Hefner/K-12-Tutor"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

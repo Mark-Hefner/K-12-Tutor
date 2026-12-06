@@ -1,9 +1,9 @@
 //! Hardware tiers.
 //!
-//! The installer measures the computer on first run and picks one of three
-//! tiers. The tier decides which model file is loaded. Tier names and RAM
-//! minimums match the project plan: Basic (4 GB), Standard (8 GB), Full (16 GB,
-//! or any Apple Silicon Mac).
+//! The app measures the computer on first run and picks a tier. The tier
+//! decides which model file is loaded. Minimum memory is 8 GB (Mark's
+//! decision, December 2026): Standard (8 GB) and Full (16 GB, or any Apple
+//! Silicon Mac). Smaller machines are told plainly that they are not supported.
 
 use serde::{Deserialize, Serialize};
 
@@ -35,7 +35,6 @@ impl HardwareInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
-    Basic,
     Standard,
     Full,
 }
@@ -43,7 +42,6 @@ pub enum Tier {
 impl Tier {
     pub fn label(self) -> &'static str {
         match self {
-            Tier::Basic => "Basic",
             Tier::Standard => "Standard",
             Tier::Full => "Full",
         }
@@ -66,15 +64,14 @@ impl Unsupported {
                     .to_string()
             }
             Unsupported::TooLittleMemory { gb } => format!(
-                "This computer has about {gb} GB of memory. The tutor needs at least 4 GB."
+                "This computer has about {gb} GB of memory. The tutor needs at least 8 GB."
             ),
         }
     }
 }
 
-/// Machines report slightly less than their nominal memory (for example a
-/// "4 GB" laptop may report 3.8 GB), so thresholds allow some slack.
-const BASIC_MIN_GB: f64 = 3.5;
+/// Machines report slightly less than their nominal memory (for example an
+/// "8 GB" laptop may report 7.6 GB), so thresholds allow some slack.
 const STANDARD_MIN_GB: f64 = 7.0;
 const FULL_MIN_GB: f64 = 14.5;
 
@@ -84,18 +81,15 @@ pub fn choose_tier(hw: &HardwareInfo) -> Result<Tier, Unsupported> {
         return Err(Unsupported::NotSixtyFourBit);
     }
     let gb = hw.total_memory_gb();
-    if gb < BASIC_MIN_GB {
+    if gb < STANDARD_MIN_GB {
         return Err(Unsupported::TooLittleMemory { gb: gb.round() as u32 });
     }
     // Apple Silicon shares fast memory with its GPU, so an 8 GB M1 runs the
     // Full model comfortably.
-    if gb >= FULL_MIN_GB || (hw.is_apple_silicon() && gb >= STANDARD_MIN_GB) {
+    if gb >= FULL_MIN_GB || hw.is_apple_silicon() {
         return Ok(Tier::Full);
     }
-    if gb >= STANDARD_MIN_GB {
-        return Ok(Tier::Standard);
-    }
-    Ok(Tier::Basic)
+    Ok(Tier::Standard)
 }
 
 #[cfg(test)]
@@ -115,8 +109,11 @@ mod tests {
     }
 
     #[test]
-    fn four_gb_windows_is_basic() {
-        assert_eq!(choose_tier(&hw(3.8, "windows", "x86_64")), Ok(Tier::Basic));
+    fn four_gb_is_unsupported() {
+        assert_eq!(
+            choose_tier(&hw(3.8, "windows", "x86_64")),
+            Err(Unsupported::TooLittleMemory { gb: 4 })
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # K-12 Tutor
 
-A free, open source, fully offline Socratic tutor for K-12 students that runs on any Windows PC or Mac.
-Student data never leaves the computer.
+A free, open source, fully offline Socratic tutor for K-12 students that runs on any Windows PC or Mac
+with at least 8 GB of memory. Student data never leaves the computer.
 
 This is the first prototype slice: the desktop app, automatic hardware detection, the Socratic tutor
 engine, and a simple chat screen connected to a local model through llama.cpp. Voice, diagrams, PDFs,
@@ -47,9 +47,11 @@ right-click the app and choose **Open** the first time. For llama.cpp, download 
 
 ## Hardware tiers
 
+The tutor needs at least **8 GB of memory** and a 64-bit system (Windows 10 or later, or a Mac).
+On smaller machines the app says so instead of running slowly.
+
 | Tier | Example machine | Model |
 | --- | --- | --- |
-| Basic | 4 GB RAM | Not decided yet (still testing) |
 | Standard | 8 GB RAM | Qwen3.5 4B |
 | Full | 16 GB RAM, or any Apple Silicon Mac | Qwen3.5 4B (Gemma 4 E4B as an alternative) |
 
@@ -73,4 +75,6 @@ Privacy rules the code enforces: the only network client refuses any address tha
 
 ## License
 
-Not chosen yet.
+[GNU Affero General Public License v3.0 or later](LICENSE). Anyone may use, study, change and share
+the tutor, and every copy, including changed or hosted versions, must stay open source so schools
+and parents can always check what it does.

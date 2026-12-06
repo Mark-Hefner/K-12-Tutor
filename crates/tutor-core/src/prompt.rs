@@ -119,16 +119,24 @@ pub fn system_prompt(ctx: &LessonContext, next: Move) -> String {
 
 /// Prompt for judging the student's latest reply. The model answers with one
 /// label, read by [`crate::socratic::ReplyKind::parse_label`].
-pub fn classifier_prompt(ctx: &LessonContext, student_reply: &str) -> String {
+///
+/// `tutor_question` is the tutor's last message, so a short reply such as
+/// "divide" is judged as an answer to that question, not to the whole problem.
+pub fn classifier_prompt(ctx: &LessonContext, tutor_question: Option<&str>, student_reply: &str) -> String {
     let answer = ctx
         .expected_answer
         .as_deref()
         .map(|a| format!("\nExpected answer: {a}"))
         .unwrap_or_default();
+    let asked = tutor_question
+        .map(|q| format!("\nThe tutor just asked: {q}"))
+        .unwrap_or_default();
     format!(
         "You grade one reply from a K-12 student. The student may write in {lang}.\n\
-         Problem: {problem}{answer}\n\
+         Problem: {problem}{answer}{asked}\n\
          Student's reply: {reply}\n\n\
+         Judge the reply as an answer to what the tutor just asked, if anything; \
+         say correct only if the reply is right for that question or solves the problem.\n\
          Answer with exactly one word from this list and nothing else:\n\
          correct, partly_correct, misconception, stuck, off_topic",
         lang = ctx.language.english_name(),
@@ -175,8 +183,9 @@ mod tests {
 
     #[test]
     fn classifier_lists_labels() {
-        let p = classifier_prompt(&ctx(), "x is 5");
+        let p = classifier_prompt(&ctx(), Some("What undoes multiplying by 3?"), "divide");
         assert!(p.contains("partly_correct"));
-        assert!(p.contains("x is 5"));
+        assert!(p.contains("divide"));
+        assert!(p.contains("The tutor just asked: What undoes multiplying by 3?"));
     }
 }
