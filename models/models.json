@@ -1,0 +1,18 @@
+{
+  "_comment": "Which model each hardware tier loads. Files are GGUF, 4-bit, run by llama.cpp. From the December 2026 PC tests: Qwen3.5 4B for both tiers (the 2B gave answers away). Gemma 4 E4B scored best and is the Full tier's alternative. Minimum memory is 8 GB (Mark's decision, December 2026).",
+  "tiers": {
+    "standard": {
+      "display_name": "Qwen3.5 4B",
+      "file": "qwen3.5-4b-instruct-q4_k_m.gguf",
+      "context_tokens": 4096,
+      "threads_hint": 4
+    },
+    "full": {
+      "display_name": "Qwen3.5 4B",
+      "file": "qwen3.5-4b-instruct-q4_k_m.gguf",
+      "context_tokens": 8192,
+      "threads_hint": 8,
+      "alternative_file": "gemma-4-e4b-it-q4_k_m.gguf"
+    }
+  }
+}
