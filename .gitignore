@@ -1,0 +1,5 @@
+/target
+/models/*.gguf
+/src-tauri/binaries/
+/src-tauri/gen/
+.DS_Store

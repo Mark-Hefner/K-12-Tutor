@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>K-12 Tutor</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>K-12 Tutor</h1>
+    <span id="status" class="status">Starting…</span>
+    <button id="open-settings" class="secondary">Settings</button>
+  </header>
+
+  <section id="hardware" class="card"></section>
+
+  <section id="settings" class="card hidden">
+    <h2>Settings</h2>
+    <label>llama-server program
+      <span class="row"><input id="llama-path" placeholder="e.g. D:\AI\llama.cpp\llama-server.exe" /><button id="pick-llama" class="secondary">Browse</button></span>
+    </label>
+    <label>Model file (.gguf)
+      <span class="row"><input id="model-path" placeholder="e.g. D:\AI\models\qwen3.5-4b-instruct-q4_k_m.gguf" /><button id="pick-model" class="secondary">Browse</button></span>
+    </label>
+    <div class="grid">
+      <label>Student grade
+        <select id="grade">
+          <option value="0">Kindergarten</option>
+          <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+          <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+          <option value="7">7</option><option value="8">8</option><option value="9">9</option>
+          <option value="10">10</option><option value="11">11</option><option value="12">12</option>
+        </select>
+      </label>
+      <label>Tutor speaks
+        <select id="language">
+          <option value="english">English</option>
+          <option value="spanish">Spanish</option>
+          <option value="thai">Thai</option>
+          <option value="japanese">Japanese</option>
+          <option value="chinese">Chinese</option>
+        </select>
+      </label>
+      <label>Port
+        <input id="port" type="number" min="1024" max="65535" />
+      </label>
+    </div>
+    <label>Who students should contact for help (shown if a student seems at risk)
+      <input id="help-line" placeholder="e.g. Ms. Lee, school counselor, room 12" />
+    </label>
+    <div class="row">
+      <button id="save-settings">Save and start the model</button>
+    </div>
+  </section>
+
+  <section id="problem" class="card">
+    <h2>New problem</h2>
+    <div class="grid">
+      <label>Subject
+        <input id="subject" value="math" />
+      </label>
+      <label>Answer (optional, for the teacher; the tutor will not reveal it)
+        <input id="answer" placeholder="e.g. 6" />
+      </label>
+    </div>
+    <label>Problem
+      <textarea id="problem-text" rows="2" placeholder="e.g. Solve 3x = 18"></textarea>
+    </label>
+    <button id="start">Start tutoring</button>
+  </section>
+
+  <section id="chat" class="card">
+    <div id="messages" aria-live="polite"></div>
+    <form id="send-form" class="row">
+      <input id="message" placeholder="Type your answer or question…" autocomplete="off" />
+      <button type="submit">Send</button>
+    </form>
+  </section>
+
+  <script src="main.js"></script>
+</body>
+</html>

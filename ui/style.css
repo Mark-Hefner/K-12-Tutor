@@ -1,0 +1,42 @@
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #1f2937;
+  --quiet: #6b7280;
+  --accent: #2563eb;
+  --border: #e5e7eb;
+  --tutor: #eef2ff;
+  --student: #ecfdf5;
+  --warn: #fef3c7;
+  --error: #b91c1c;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Thai", "Noto Sans JP", "Noto Sans SC", sans-serif;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #111827; --card: #1f2937; --ink: #f3f4f6; --quiet: #9ca3af; --border: #374151; --tutor: #1e293b; --student: #064e3b; --warn: #78350f; }
+}
+body { margin: 0 auto; max-width: 880px; padding: 16px; }
+header { display: flex; align-items: center; gap: 12px; }
+h1 { font-size: 1.4rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.status { flex: 1; color: var(--quiet); font-size: 0.9rem; }
+.status.error { color: var(--error); }
+.status.ok { color: #15803d; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-top: 12px; }
+.card.warn { background: var(--warn); }
+.hidden { display: none; }
+label { display: block; margin: 8px 0; font-size: 0.9rem; color: var(--quiet); }
+input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; margin-top: 4px; }
+.row { display: flex; gap: 8px; align-items: center; }
+.row input { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+button { font: inherit; padding: 8px 14px; border-radius: 6px; border: none; background: var(--accent); color: white; cursor: pointer; white-space: nowrap; }
+button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+#messages { min-height: 200px; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.msg { padding: 10px 12px; border-radius: 10px; max-width: 80%; white-space: pre-wrap; line-height: 1.45; }
+.msg.tutor { background: var(--tutor); align-self: flex-start; }
+.msg.student { background: var(--student); align-self: flex-end; }
+.msg.problem { font-weight: 600; }
+.msg.care { background: var(--warn); border: 2px solid #d97706; }

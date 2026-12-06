@@ -1,0 +1,22 @@
+[package]
+name = "k12-tutor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Offline K-12 Socratic tutor desktop app"
+
+[lib]
+name = "k12_tutor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tutor-core = { path = "../crates/tutor-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+tokio = { version = "1", features = ["sync", "time"] }
