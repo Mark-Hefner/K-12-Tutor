@@ -25,18 +25,26 @@ function screen(name) {
 // ---------- 1. Getting ready ----------
 
 function setupView(kind, text = "") {
-  show("setup-spinner", kind === "busy");
-  show("setup-download", kind === "download");
+  // "downloading" keeps the download area (progress bar) on screen, without the button.
+  const downloading = kind === "downloading";
+  show("setup-spinner", kind === "busy" || downloading);
+  show("setup-download", kind === "download" || downloading);
+  show("download-btn", kind === "download");
+  if (downloading) {
+    show("download-bar");
+    if (!$("download-text").textContent) $("download-text").textContent = "Starting the download…";
+  }
   show("setup-problem", kind === "problem");
   if (kind === "busy") $("setup-status").textContent = text || "Getting your tutor ready…";
   if (kind === "problem") $("setup-problem-text").textContent = text;
   show("setup-status", kind === "busy");
+  if (kind === "download") $("download-text").textContent = "";
 }
 
 async function runSetup(command = "auto_setup") {
   lastCommand = command;
   screen("setup");
-  setupView("busy");
+  setupView(command === "download_model" ? "downloading" : "busy");
   let state;
   try {
     state = await invoke(command);
