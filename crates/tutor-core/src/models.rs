@@ -17,6 +17,16 @@ pub struct ModelChoice {
     pub threads_hint: u32,
     #[serde(default)]
     pub alternative_file: Option<String>,
+    /// Parts of file names that identify a suitable model already on the
+    /// computer, best first. Matching ignores case and punctuation.
+    #[serde(default)]
+    pub match_patterns: Vec<String>,
+    /// Where to download the model if none is found (Hugging Face only).
+    #[serde(default)]
+    pub download_url: Option<String>,
+    /// SHA-256 of the downloaded file, checked before it is used.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,8 +62,20 @@ mod tests {
     }
 
     #[test]
+    fn downloads_are_https_from_hugging_face_with_checksums() {
+        let m = Manifest::default_manifest();
+        for t in [Tier::Standard, Tier::Full] {
+            let c = m.for_tier(t).unwrap();
+            let url = c.download_url.as_deref().unwrap();
+            assert!(url.starts_with("https://huggingface.co/"), "{url}");
+            assert!(url.ends_with(&c.file));
+            assert_eq!(c.sha256.as_deref().unwrap().len(), 64);
+        }
+    }
+
+    #[test]
     fn standard_uses_the_4b_model() {
         let m = Manifest::default_manifest();
-        assert!(m.for_tier(Tier::Standard).unwrap().file.contains("4b"));
+        assert!(m.for_tier(Tier::Standard).unwrap().file.to_lowercase().contains("4b"));
     }
 }

@@ -24,6 +24,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
       - run: cargo test --workspace
+      - name: Check the model download checksums against Hugging Face
+        run: python scripts/check_model_checksums.py
 
   installers:
     name: Build installer (${{ matrix.name }})
@@ -55,6 +57,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Bundle llama-server from llama.cpp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_llama.py ${{ matrix.name }}
       - name: Build installer
         run: npx --yes @tauri-apps/cli@2 build ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
