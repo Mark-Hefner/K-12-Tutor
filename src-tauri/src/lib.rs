@@ -1,14 +1,17 @@
 //! Desktop shell for the K-12 tutor.
 //!
 //! The window talks only to these commands. The commands talk only to the
-//! tutor engine and to a llama.cpp server on 127.0.0.1. Nothing goes online.
+//! tutor engine and to a llama.cpp server on 127.0.0.1. The one exception is
+//! the optional first-run model download from huggingface.co, which sends no
+//! student data.
 
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+mod setup;
+
+use std::path::{Path, PathBuf};
+use std::process::Child;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Manager, RunEvent, State};
+use tauri::{Emitter, Manager, RunEvent, State};
 use tokio::sync::Mutex;
 use tutor_core::hardware::{choose_tier, HardwareInfo, Tier};
 use tutor_core::llm::LlamaServer;
@@ -20,26 +23,29 @@ use tutor_core::tutor::{Session, TurnOutcome};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Full path to llama-server (llama-server.exe on Windows).
-    pub llama_server_path: String,
-    /// Full path to the .gguf model file.
-    pub model_path: String,
-    pub port: u16,
+    /// Set once the student has picked their grade and language.
+    pub profile_done: bool,
     pub grade: u8,
     pub language: Language,
     /// Shown with the care message, e.g. "Ms. Lee, school counselor, room 12".
     pub school_help_line: String,
+    /// Advanced: a different llama-server program. Empty = the one bundled with the app.
+    pub llama_server_path: String,
+    /// The model file in use. Found or downloaded automatically when empty.
+    pub model_path: String,
+    pub port: u16,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            llama_server_path: String::new(),
-            model_path: String::new(),
-            port: 8080,
+            profile_done: false,
             grade: 6,
             language: Language::English,
             school_help_line: String::new(),
+            llama_server_path: String::new(),
+            model_path: String::new(),
+            port: 8080,
         }
     }
 }
@@ -49,12 +55,19 @@ struct AppState {
     settings: Mutex<Settings>,
     session: Mutex<Option<Session<KeywordSafety>>>,
     server: std::sync::Mutex<Option<Child>>,
+    /// Held while setup runs, so two setups never start two servers.
+    setup_lock: Mutex<()>,
 }
 
 fn settings_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join("settings.json"))
+}
+
+fn write_settings(app: &tauri::AppHandle, s: &Settings) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(settings_file(app)?, json).map_err(|e| e.to_string())
 }
 
 fn base_url(port: u16) -> String {
@@ -74,6 +87,15 @@ fn detect_hardware() -> HardwareInfo {
     }
 }
 
+fn model_for(hw: &HardwareInfo) -> Result<(Tier, ModelChoice), String> {
+    let tier = choose_tier(hw).map_err(|why| why.message())?;
+    let choice = Manifest::default_manifest()
+        .for_tier(tier)
+        .cloned()
+        .ok_or("No model is listed for this computer.")?;
+    Ok((tier, choice))
+}
+
 #[derive(Serialize)]
 struct HardwareProfile {
     hardware: HardwareInfo,
@@ -88,17 +110,17 @@ struct HardwareProfile {
 fn hardware_profile() -> HardwareProfile {
     let hw = detect_hardware();
     let memory_gb = (hw.total_memory_gb() * 10.0).round() / 10.0;
-    match choose_tier(&hw) {
-        Ok(tier) => HardwareProfile {
-            recommended_model: Manifest::default_manifest().for_tier(tier).cloned(),
+    match model_for(&hw) {
+        Ok((tier, choice)) => HardwareProfile {
+            recommended_model: Some(choice),
             tier: Some(tier),
             tier_label: Some(tier.label().to_string()),
             unsupported_message: None,
             memory_gb,
             hardware: hw,
         },
-        Err(why) => HardwareProfile {
-            unsupported_message: Some(why.message()),
+        Err(msg) => HardwareProfile {
+            unsupported_message: Some(msg),
             tier: None,
             tier_label: None,
             recommended_model: None,
@@ -110,8 +132,7 @@ fn hardware_profile() -> HardwareProfile {
 
 #[tauri::command]
 async fn get_settings(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Settings, String> {
-    let path = settings_file(&app)?;
-    let loaded = std::fs::read_to_string(&path)
+    let loaded = std::fs::read_to_string(settings_file(&app)?)
         .ok()
         .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
         .unwrap_or_default();
@@ -121,75 +142,125 @@ async fn get_settings(app: tauri::AppHandle, state: State<'_, AppState>) -> Resu
 
 #[tauri::command]
 async fn save_settings(app: tauri::AppHandle, state: State<'_, AppState>, settings: Settings) -> Result<(), String> {
-    let path = settings_file(&app)?;
-    let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())?;
+    write_settings(&app, &settings)?;
     *state.settings.lock().await = settings;
     Ok(())
 }
 
-/// Make sure a model server is running on this computer: reuse one that is
-/// already up (handy for testing), otherwise start llama-server.
+/// What the start screen should show.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+enum SetupState {
+    Ready { message: String },
+    /// No model on the computer; offer the one-click download.
+    NeedsDownload { model: String, size_gb: f64 },
+    Unsupported { message: String },
+    Error { message: String },
+}
+
+fn stop_server(state: &AppState) {
+    if let Some(mut child) = state.server.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Get the tutor ready with no questions asked: reuse a running model,
+/// otherwise find the model file and start the bundled llama-server.
 #[tauri::command]
-async fn start_model(state: State<'_, AppState>) -> Result<String, String> {
-    let s = state.settings.lock().await.clone();
-    let server = LlamaServer::new(&base_url(s.port)).map_err(|e| e.to_string())?;
-    if server.healthy().await {
-        return Ok("Connected to the model that is already running.".into());
-    }
-    if s.llama_server_path.is_empty() || s.model_path.is_empty() {
-        return Err("Choose the llama-server program and the model file in Settings first.".into());
-    }
-    for (label, p) in [("llama-server", &s.llama_server_path), ("model", &s.model_path)] {
-        if !std::path::Path::new(p).exists() {
-            return Err(format!("The {label} file was not found: {p}"));
-        }
-    }
-
+async fn auto_setup(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<SetupState, String> {
+    let _guard = state.setup_lock.lock().await;
     let hw = detect_hardware();
-    let threads = (hw.cpu_cores / 2).max(2).to_string();
-    let mut cmd = Command::new(&s.llama_server_path);
-    cmd.args([
-        "-m", &s.model_path,
-        "--host", "127.0.0.1",
-        "--port", &s.port.to_string(),
-        "-c", "4096",
-        "-t", &threads,
-        "--jinja",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let child = cmd.spawn().map_err(|e| format!("Could not start llama-server: {e}"))?;
-    *state.server.lock().unwrap() = Some(child);
+    let (_tier, choice) = match model_for(&hw) {
+        Ok(x) => x,
+        Err(message) => return Ok(SetupState::Unsupported { message }),
+    };
 
-    // Loading a model from disk can take a minute on an older laptop.
-    for _ in 0..180 {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        if server.healthy().await {
-            return Ok("The tutor model is ready.".into());
-        }
-        if let Some(child) = state.server.lock().unwrap().as_mut() {
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(format!("llama-server stopped while loading ({status}). Check that the model file is complete."));
+    let mut s = state.settings.lock().await.clone();
+    let client = LlamaServer::new(&base_url(s.port)).map_err(|e| e.to_string())?;
+    if client.healthy().await {
+        return Ok(SetupState::Ready { message: "Your tutor is ready.".into() });
+    }
+
+    let _ = app.emit("setup-status", "Looking for your tutor's model…");
+    let model = match Some(PathBuf::from(&s.model_path)).filter(|p| !s.model_path.is_empty() && p.is_file()) {
+        Some(p) => p,
+        None => {
+            let app2 = app.clone();
+            let choice2 = choice.clone();
+            let found = tauri::async_runtime::spawn_blocking(move || setup::find_model(&app2, &choice2))
+                .await
+                .map_err(|e| e.to_string())?;
+            match found {
+                Some(p) => {
+                    s.model_path = p.to_string_lossy().to_string();
+                    write_settings(&app, &s)?;
+                    *state.settings.lock().await = s.clone();
+                    p
+                }
+                None => {
+                    return Ok(SetupState::NeedsDownload {
+                        model: choice.display_name.clone(),
+                        size_gb: 3.0,
+                    })
+                }
             }
         }
+    };
+
+    let servers: Vec<PathBuf> = if !s.llama_server_path.is_empty() && Path::new(&s.llama_server_path).is_file() {
+        vec![PathBuf::from(&s.llama_server_path)]
+    } else {
+        setup::bundled_servers(&app)
+    };
+    if servers.is_empty() {
+        return Ok(SetupState::Error {
+            message: "The tutor's model program is missing. Please reinstall K-12 Tutor.".into(),
+        });
     }
-    Err("The model took longer than 3 minutes to load.".into())
+
+    let _ = app.emit("setup-status", "Waking up your tutor… this can take a minute.");
+    stop_server(&state);
+    let threads = (hw.cpu_cores / 2).max(2);
+    match setup::start_server(&servers, &model, s.port, choice.context_tokens, threads).await {
+        Ok(child) => {
+            *state.server.lock().unwrap() = Some(child);
+            Ok(SetupState::Ready { message: "Your tutor is ready.".into() })
+        }
+        Err(message) => Ok(SetupState::Error { message }),
+    }
+}
+
+/// Download the recommended model (one click from the start screen), then set up.
+#[tauri::command]
+async fn download_model(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<SetupState, String> {
+    let (_tier, choice) = match model_for(&detect_hardware()) {
+        Ok(x) => x,
+        Err(message) => return Ok(SetupState::Unsupported { message }),
+    };
+    let path = match setup::download_model(&app, &choice).await {
+        Ok(p) => p,
+        Err(message) => return Ok(SetupState::Error { message }),
+    };
+    {
+        let mut s = state.settings.lock().await;
+        s.model_path = path.to_string_lossy().to_string();
+        write_settings(&app, &s)?;
+    }
+    auto_setup(app, state).await
 }
 
 #[derive(Deserialize)]
 struct NewProblem {
+    #[serde(default = "default_subject")]
     subject: String,
     problem: String,
     #[serde(default)]
     expected_answer: Option<String>,
+}
+
+fn default_subject() -> String {
+    "any school subject".into()
 }
 
 #[tauri::command]
@@ -217,7 +288,7 @@ async fn send_message(state: State<'_, AppState>, text: String) -> Result<TurnOu
     let port = state.settings.lock().await.port;
     let server = LlamaServer::new(&base_url(port)).map_err(|e| e.to_string())?;
     let mut guard = state.session.lock().await;
-    let session = guard.as_mut().ok_or("Start a problem first.")?;
+    let session = guard.as_mut().ok_or("Start a question first.")?;
     session.respond(&server, &text).await.map_err(|e| e.to_string())
 }
 
@@ -230,7 +301,8 @@ pub fn run() {
             hardware_profile,
             get_settings,
             save_settings,
-            start_model,
+            auto_setup,
+            download_model,
             start_problem,
             send_message
         ])
@@ -240,9 +312,7 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             // Stop the model server we started, so it does not keep using memory.
-            if let Some(mut child) = handle.state::<AppState>().server.lock().unwrap().take() {
-                let _ = child.kill();
-            }
+            stop_server(&handle.state::<AppState>());
         }
     });
 }

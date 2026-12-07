@@ -9,41 +9,29 @@ textbooks and student profiles come in later pieces.
 
 ## Run it on Windows (no programming needed)
 
-You need three things: the tutor app, the llama.cpp program, and a model file. If you already ran the
-model tests, you have the last two.
+Every step a student sees is meant to be easy for a 12-year-old.
 
-1. **Get the tutor app.**
-   Open the pull request (or the [Actions tab](../../actions)) on GitHub, click the latest **CI** run,
-   scroll to **Artifacts**, and download **K-12-Tutor-windows**. Unzip it and double-click the file
-   ending in `-setup.exe`.
-   Windows may say "Windows protected your PC" because the prototype is not signed yet: click
-   **More info**, then **Run anyway**. It installs for your user only; no administrator password is needed.
-2. **Get llama.cpp** (skip if you have `llama-server.exe` already).
-   Go to the [llama.cpp releases page](https://github.com/ggml-org/llama.cpp/releases), download the
-   Windows zip whose name ends in `bin-win-cpu-x64.zip` (or `bin-win-vulkan-x64.zip` if the computer has
-   a graphics card), and unzip it to a folder such as `D:\AI\llama.cpp`.
-3. **Get a model file** (skip if you have one).
-   The tutor uses **Qwen3.5 4B Instruct**, 4-bit (`Q4_K_M`), a single `.gguf` file of about 2.8 GB.
-4. **Start the tutor.** Open **K-12 Tutor** from the Start menu. It shows how much memory the computer
-   has and which model it recommends. Click **Settings**, then:
-   - next to *llama-server program*, click **Browse** and pick `llama-server.exe`;
-   - next to *Model file*, click **Browse** and pick the `.gguf` file;
-   - pick the student's grade and the language the tutor should speak;
-   - optionally type who students should contact for help (for example the school counselor);
-   - click **Save and start the model**. The first load can take up to a minute.
-5. **Try a problem.** Type a problem such as `Solve 3x = 18`, optionally the answer (`6`), and click
-   **Start tutoring**. The tutor asks questions and gives hints; it does not give away the answer.
+1. Download the file ending in `-setup.exe` from the latest release (or the **K-12-Tutor-windows**
+   artifact of a CI run) and double-click it. Windows may say "Windows protected your PC" because the
+   prototype is not signed yet: click **More info**, then **Run anyway**. No administrator password is needed.
+2. Open **K-12 Tutor** from the Start menu. It gets itself ready:
+   - the model program (llama.cpp's llama-server) is built into the app;
+   - it looks for a suitable model file already on the computer (for example in `D:\AI`, `Downloads`
+     or `models` folders);
+   - if it finds none, it shows one button, **Download my tutor**, which downloads the recommended
+     model once (about 3 GB) and checks it is not damaged.
+3. The first time, the student picks their grade and the language the tutor should speak.
+4. The student types a question and clicks **Help me think it through**.
 
-When you close the app, it also stops the model, so memory is freed.
+Teachers can click **For teachers** at the bottom to set who students should contact if they seem
+upset or unsafe. Model file, program and port are under **Advanced** and are never needed normally.
 
-If a model server is already running on this computer at port 8080 (for example from the tests), the
-app connects to it and Settings are not needed.
+When the app closes, it also stops the model, so memory is freed.
 
 ## Run it on a Mac
 
-Same steps, using the **K-12-Tutor-mac** artifact (a `.dmg`). Because the prototype is not signed yet,
-right-click the app and choose **Open** the first time. For llama.cpp, download the zip ending in
-`bin-macos-arm64.zip` (Apple Silicon) or `bin-macos-x64.zip` (Intel).
+Same steps, using the `.dmg`. Because the prototype is not signed yet, right-click the app and choose
+**Open** the first time.
 
 ## Hardware tiers
 
@@ -61,17 +49,20 @@ The tier rules are in `crates/tutor-core/src/hardware.rs` and the model list in 
 
 ```
 crates/tutor-core   Tutor engine: tiers, grade bands, Socratic policy, prompts, safety, local model client
-src-tauri           Desktop app (Tauri 2): commands, settings, starts and stops llama-server
+src-tauri           Desktop app (Tauri 2): first-run setup, model search and download, starts and stops llama-server
+scripts             fetch_llama.py bundles llama-server at build time; check_model_checksums.py guards downloads
 ui                  Plain HTML/CSS/JS chat screen, no build step
 models/models.json  Which model each tier loads
 ```
 
 - Tests: `cargo test --workspace`
+- Bundle llama-server before building: `python scripts/fetch_llama.py windows|mac|linux` (needs `gh`)
 - Run in development: `npx @tauri-apps/cli@2 dev`
 - Build an installer: `npx @tauri-apps/cli@2 build`
 
-Privacy rules the code enforces: the only network client refuses any address that is not
-`127.0.0.1` or `localhost`, and it ignores system proxies.
+Privacy rules the code enforces: the tutor's model client refuses any address that is not
+`127.0.0.1` or `localhost`, ignores system proxies and never follows redirects. The only other
+network use is the optional one-time model download from `huggingface.co`, which sends no student data.
 
 ## License
 

@@ -40,6 +40,9 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    },
+    "resources": {
+      "llama/": "llama/"
     }
   }
 }

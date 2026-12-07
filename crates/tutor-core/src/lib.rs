@@ -6,6 +6,7 @@
 pub mod grade_band;
 pub mod hardware;
 pub mod llm;
+pub mod model_search;
 pub mod models;
 pub mod prompt;
 pub mod safety;
